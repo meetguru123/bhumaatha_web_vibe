@@ -19,6 +19,7 @@ export interface User {
   phone:       string | null;
   is_verified: boolean;
   is_admin:    boolean;
+  is_active:   boolean;
   avatar_url:  string | null;
   created_at:  string;
   updated_at:  string;
@@ -53,6 +54,7 @@ export interface Farm {
   verification_status: VerificationStatus;
   rejection_reason:    string | null;
   description:         string | null;
+  is_active:           boolean;
   created_at:          string;
   updated_at:          string;
 }
@@ -89,6 +91,7 @@ export interface Event {
   host_id:         string | null;
   category_id:     string | null;
   is_verified:     boolean;
+  is_active:       boolean;
   description:     string | null;
   photos:          string[];
   capacity:        number | null;
@@ -171,13 +174,14 @@ export interface FarmStay {
 }
 
 export interface StayRoomType {
-  id:          string;
-  stay_id:     string;
-  name:        string;
-  description: string | null;
-  capacity:    number;
-  photos:      string[];
-  created_at:  string;
+  id:              string;
+  stay_id:         string;
+  name:            string;
+  description:     string | null;
+  capacity:        number;
+  price_per_night: number;
+  photos:          string[];
+  created_at:      string;
 }
 
 export interface StayPricing {
@@ -231,6 +235,67 @@ export interface Booking {
   updated_at:             string;
 }
 
+// ── Migration 004 tables ──────────────────────────────────────────────────────
+
+export type VolunteerStatus       = "assigned" | "attended" | "no_show";
+export type VolunteerAvailability = "online" | "offline" | "hybrid";
+
+export interface Volunteer {
+  id:                 string;
+  user_id:            string;
+  bio:                string | null;
+  availability:       VolunteerAvailability | null;
+  hours_contributed:  number;
+  is_active:          boolean;
+  created_at:         string;
+  updated_at:         string;
+}
+
+export interface VolunteerEvent {
+  id:           string;
+  volunteer_id: string;
+  event_id:     string;
+  status:       VolunteerStatus;
+  hours:        number | null;
+  notes:        string | null;
+  assigned_at:  string;
+}
+
+export interface VolunteerTag {
+  id:           string;
+  volunteer_id: string;
+  tag_id:       string;
+}
+
+export interface VolunteerFarm {
+  id:           string;
+  volunteer_id: string;
+  farm_id:      string;
+  status:       VolunteerStatus;
+  notes:        string | null;
+  assigned_at:  string;
+}
+
+export type NatureStarBadge =
+  | "green_champion"
+  | "water_guardian"
+  | "seed_saver_hero"
+  | "forest_keeper"
+  | "solar_farmer"
+  | "community_star";
+
+export interface NatureStar {
+  id:                  string;
+  recipient_user_id:   string | null;
+  recipient_farm_id:   string | null;
+  badge_type:          NatureStarBadge;
+  reason:              string | null;
+  awarded_by:          string;
+  is_active:           boolean;
+  awarded_at:          string;
+  created_at:          string;
+}
+
 // ── Joined / view types used in the admin panel ───────────────────────────────
 
 /** Farm row with owner display names joined */
@@ -242,6 +307,19 @@ export interface FarmWithOwner extends Farm {
 /** User row with tag names joined */
 export interface UserWithTags extends User {
   tags?: string[];
+}
+
+/** Event row with resolved category name, host object, and reservation count */
+export interface EventWithMeta extends Event {
+  category_name?: string | null;
+  host_data?: EventHost | null;
+  reservation_count?: number;
+}
+
+/** Booking with resolved guest name and stay name for admin display */
+export interface BookingWithGuest extends Booking {
+  guest_name?: string | null;
+  stay_name?:  string | null;
 }
 
 // ── Supabase Database map ─────────────────────────────────────────────────────
@@ -265,6 +343,11 @@ export interface Database {
       stay_availability:         { Row: StayAvailability;         Insert: Partial<StayAvailability>;         Update: Partial<StayAvailability> };
       stay_cancellation_policies:{ Row: StayCancellationPolicy;   Insert: Partial<StayCancellationPolicy>;   Update: Partial<StayCancellationPolicy> };
       bookings:                  { Row: Booking;                  Insert: Partial<Booking>;                  Update: Partial<Booking> };
+      volunteers:                { Row: Volunteer;                Insert: Partial<Volunteer>;                Update: Partial<Volunteer> };
+      volunteer_events:          { Row: VolunteerEvent;           Insert: Partial<VolunteerEvent>;           Update: Partial<VolunteerEvent> };
+      volunteer_tags:            { Row: VolunteerTag;             Insert: Partial<VolunteerTag>;             Update: Partial<VolunteerTag> };
+      volunteer_farms:           { Row: VolunteerFarm;            Insert: Partial<VolunteerFarm>;            Update: Partial<VolunteerFarm> };
+      nature_stars:              { Row: NatureStar;               Insert: Partial<NatureStar>;               Update: Partial<NatureStar> };
     };
   };
 }

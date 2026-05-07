@@ -1,5 +1,6 @@
 import { AdminHeader } from "@/components/admin/admin-header";
 import { ForestSpacesTable, ForestSpaceWithRegistrar } from "@/components/admin/forest-spaces-table";
+import { CreateForestSpaceDialog } from "@/components/admin/create-forest-space-dialog";
 import { createClient } from "@/lib/supabase/server";
 import { ForestSpace, User } from "@/types/database";
 
@@ -20,7 +21,6 @@ async function getForestSpaces(): Promise<ForestSpaceWithRegistrar[]> {
   const spacesData = (spaces ?? []) as ForestSpace[];
   if (spacesData.length === 0) return [];
 
-  // Fetch registrar names
   const registrarIds = [
     ...new Set(spacesData.map((s) => s.registered_by).filter(Boolean) as string[]),
   ];
@@ -57,6 +57,7 @@ export default async function ForestSpacesPage() {
       <AdminHeader
         title="Forest Spaces"
         subtitle={`${spaces.length} spaces registered · ${active} active · ${withGps} with GPS`}
+        action={<CreateForestSpaceDialog />}
       />
       <main className="flex-1 p-6">
         <ForestSpacesTable initialData={spaces} />

@@ -44,8 +44,15 @@ async function getUsers(): Promise<UserWithTags[]> {
   return usersData.map((u) => ({ ...u, tags: tagMap[u.id] ?? [] }));
 }
 
+async function getVolunteerUserIds(): Promise<Set<string>> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const supabase = (await createClient()) as any;
+  const { data } = await supabase.from("volunteers").select("user_id");
+  return new Set((data ?? []).map((v: { user_id: string }) => v.user_id));
+}
+
 export default async function UsersPage() {
-  const users = await getUsers();
+  const [users, volunteerUserIds] = await Promise.all([getUsers(), getVolunteerUserIds()]);
 
   return (
     <>
@@ -54,7 +61,7 @@ export default async function UsersPage() {
         subtitle={`${users.length} registered users on the platform`}
       />
       <main className="flex-1 p-6">
-        <UsersTable initialData={users} />
+        <UsersTable initialData={users} volunteerUserIds={volunteerUserIds} />
       </main>
     </>
   );

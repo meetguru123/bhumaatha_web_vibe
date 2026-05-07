@@ -1,156 +1,109 @@
 import { AdminHeader } from "@/components/admin/admin-header";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import {
-  HandHeart,
-  Database,
-  CalendarDays,
-  Tag,
-  Clock,
-  CheckCircle2,
-} from "lucide-react";
+import { VolunteersTable, VolunteerWithMeta, FarmOption, EventOption } from "@/components/admin/volunteers-table";
+import { createClient } from "@/lib/supabase/server";
+import { Volunteer, User } from "@/types/database";
 
-const schema = `CREATE TABLE volunteers (
-  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id     uuid REFERENCES public.users(id) ON DELETE CASCADE,
-  skills      text[]       DEFAULT '{}',
-  bio         text,
-  availability text,        -- e.g. "weekends", "full-time"
-  hours_contributed integer DEFAULT 0,
-  is_active   boolean      DEFAULT true,
-  created_at  timestamptz  DEFAULT now(),
-  updated_at  timestamptz  DEFAULT now()
-);
+async function getFarmsAndEvents(): Promise<{ farms: FarmOption[]; events: EventOption[] }> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const supabase = (await createClient()) as any;
+  const [farmRes, eventRes] = await Promise.all([
+    supabase.from("farms").select("id, name").eq("is_active", true).order("name"),
+    supabase.from("events").select("id, name").eq("is_active", true).order("name"),
+  ]);
+  return {
+    farms:  (farmRes.data  ?? []) as FarmOption[],
+    events: (eventRes.data ?? []) as EventOption[],
+  };
+}
 
-CREATE TABLE volunteer_events (
-  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  volunteer_id uuid REFERENCES volunteers(id) ON DELETE CASCADE,
-  event_id     uuid REFERENCES events(id) ON DELETE CASCADE,
-  status       text DEFAULT 'assigned', -- assigned | attended | no_show
-  hours        integer,
-  notes        text,
-  assigned_at  timestamptz DEFAULT now()
-);`;
+async function getVolunteers(): Promise<VolunteerWithMeta[]> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const supabase = (await createClient()) as any;
 
-const featureList = [
-  { done: false, label: "Volunteer profile — skills, bio, availability" },
-  { done: false, label: "Event assignment — link volunteers to events" },
-  { done: false, label: "Hours tracking — log contributed time" },
-  { done: false, label: "Skill tagging — filter by expertise" },
-  { done: false, label: "Attendance marking — attended / no-show" },
-];
+  const [volRes, eventCountRes, farmCountRes] = await Promise.all([
+    supabase.from("volunteers").select("*").order("created_at", { ascending: false }),
+    supabase.from("volunteer_events").select("volunteer_id"),
+    supabase.from("volunteer_farms").select("volunteer_id"),
+  ]);
 
-export default function VolunteersPage() {
+  const vols = (volRes.data ?? []) as Volunteer[];
+  if (vols.length === 0) return [];
+
+  // Event count per volunteer
+  const eventCountMap: Record<string, number> = {};
+  for (const ve of (eventCountRes.data ?? []) as Array<{ volunteer_id: string }>) {
+    eventCountMap[ve.volunteer_id] = (eventCountMap[ve.volunteer_id] ?? 0) + 1;
+  }
+
+  // Farm count per volunteer
+  const farmCountMap: Record<string, number> = {};
+  for (const vf of (farmCountRes.data ?? []) as Array<{ volunteer_id: string }>) {
+    farmCountMap[vf.volunteer_id] = (farmCountMap[vf.volunteer_id] ?? 0) + 1;
+  }
+
+  // Fetch user names + phones
+  const userIds = vols.map((v) => v.user_id);
+  const { data: users } = await supabase
+    .from("users")
+    .select("id, first_name, last_name, username, phone")
+    .in("id", userIds);
+
+  const userMap: Record<string, { name: string; phone: string | null }> = {};
+  if (users) {
+    for (const u of users as Pick<User, "id" | "first_name" | "last_name" | "username" | "phone">[]) {
+      const parts = [u.first_name, u.last_name].filter(Boolean);
+      userMap[u.id] = {
+        name:  parts.length > 0 ? parts.join(" ") : u.username ?? "Unknown",
+        phone: u.phone,
+      };
+    }
+  }
+
+  // Fetch volunteer tags
+  const volIds = vols.map((v) => v.id);
+  const { data: volTagsRaw } = await supabase
+    .from("volunteer_tags")
+    .select("volunteer_id, tags(tag_name)")
+    .in("volunteer_id", volIds);
+
+  const tagMap: Record<string, string[]> = {};
+  if (volTagsRaw) {
+    for (const row of volTagsRaw as Array<{
+      volunteer_id: string;
+      tags: { tag_name: string } | null;
+    }>) {
+      if (!tagMap[row.volunteer_id]) tagMap[row.volunteer_id] = [];
+      if (row.tags?.tag_name) tagMap[row.volunteer_id].push(row.tags.tag_name);
+    }
+  }
+
+  return vols.map((v) => ({
+    ...v,
+    user_name:   userMap[v.user_id]?.name ?? null,
+    user_phone:  userMap[v.user_id]?.phone ?? null,
+    tags:        tagMap[v.id] ?? [],
+    event_count: eventCountMap[v.id] ?? 0,
+    farm_count:  farmCountMap[v.id]  ?? 0,
+  }));
+}
+
+export default async function VolunteersPage() {
+  const [volunteers, { farms, events }] = await Promise.all([
+    getVolunteers(),
+    getFarmsAndEvents(),
+  ]);
+
+  const active = volunteers.filter((v) => v.is_active).length;
+  const totalHours = volunteers.reduce((sum, v) => sum + v.hours_contributed, 0);
+
   return (
     <>
       <AdminHeader
         title="Volunteers"
-        subtitle="Manage volunteer profiles, skills and event assignments"
+        subtitle={`${volunteers.length} volunteers · ${active} active · ${totalHours} total hours contributed`}
       />
-      <main className="flex-1 p-6 space-y-6">
-        {/* Status banner */}
-        <div className="flex items-start gap-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
-          <Clock className="h-5 w-5 text-amber-600 mt-0.5 shrink-0" />
-          <div>
-            <p className="text-sm font-semibold text-amber-800">
-              Database migration needed
-            </p>
-            <p className="text-sm text-amber-700 mt-0.5">
-              The <code className="font-mono bg-amber-100 px-1 rounded">volunteers</code> and{" "}
-              <code className="font-mono bg-amber-100 px-1 rounded">volunteer_events</code> tables
-              haven't been added yet. Run migration 004 to unlock this module.
-            </p>
-          </div>
-        </div>
-
-        <div className="grid gap-6 lg:grid-cols-2">
-          {/* Schema preview */}
-          <Card>
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <Database className="h-4 w-4 text-muted-foreground" />
-                <CardTitle className="text-base">Proposed Schema (Migration 004)</CardTitle>
-              </div>
-              <CardDescription>
-                Add these two tables to unlock volunteer management
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <pre className="text-xs bg-muted rounded-md p-4 overflow-x-auto leading-relaxed text-muted-foreground whitespace-pre-wrap">
-                {schema}
-              </pre>
-            </CardContent>
-          </Card>
-
-          {/* Features to be built */}
-          <div className="space-y-4">
-            <Card>
-              <CardHeader>
-                <div className="flex items-center gap-2">
-                  <HandHeart className="h-4 w-4 text-muted-foreground" />
-                  <CardTitle className="text-base">Module Features</CardTitle>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <ul className="space-y-3">
-                  {featureList.map((f) => (
-                    <li key={f.label} className="flex items-center gap-3 text-sm">
-                      {f.done ? (
-                        <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
-                      ) : (
-                        <div className="h-4 w-4 rounded-full border-2 border-muted-foreground/30 shrink-0" />
-                      )}
-                      <span className={f.done ? "text-foreground" : "text-muted-foreground"}>
-                        {f.label}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <div className="flex items-center gap-2">
-                  <Tag className="h-4 w-4 text-muted-foreground" />
-                  <CardTitle className="text-base">Skill Tag System</CardTitle>
-                </div>
-                <CardDescription>
-                  Uses the existing <code className="font-mono text-xs">tags</code> table —
-                  admin can assign skill tags (e.g. "organic farming", "permaculture") to volunteers.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="flex flex-wrap gap-2">
-                  {["Organic Farming", "Permaculture", "Seed Saving", "Water Harvesting",
-                    "Composting", "Natural Building", "Foraging", "Beekeeping"].map((tag) => (
-                    <Badge key={tag} variant="outline" className="text-xs">{tag}</Badge>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <div className="flex items-center gap-2">
-                  <CalendarDays className="h-4 w-4 text-muted-foreground" />
-                  <CardTitle className="text-base">Event Assignment</CardTitle>
-                </div>
-                <CardDescription>
-                  Volunteers can be assigned to events (from the Events module).
-                  The <code className="font-mono text-xs">volunteer_events</code> join table
-                  tracks assignment status and hours contributed per event.
-                </CardDescription>
-              </CardHeader>
-            </Card>
-          </div>
-        </div>
+      <main className="flex-1 p-6">
+        <VolunteersTable initialData={volunteers} farms={farms} events={events} />
       </main>
     </>
   );
